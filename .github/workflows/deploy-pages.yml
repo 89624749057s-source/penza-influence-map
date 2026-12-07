@@ -12,75 +12,47 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout (full history)
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Download site from source
+      - name: Build site directory
+        env:
+          SRC: https://karta-vliyaniya-penza.spru.site
         run: |
           set -euo pipefail
-          SRC="https://karta-vliyaniya-penza.spru.site"
           mkdir -p _site
-          cd _site
-
-          # Манифест файлов берём из самого service worker (список precache)
-          curl -fsSL --retry 5 --retry-all-errors "$SRC/sw.js" -o sw.js
-          python3 - <<'PY'
-import re
-sw = open('sw.js', encoding='utf-8').read()
-items = [m[2:] for m in re.findall(r'"(\./[^"]+)"', sw)]
-items = sorted(set(items))
-items.append('sw.js')
-with open('../filelist.txt', 'w', encoding='utf-8') as f:
-    f.write('\n'.join(items) + '\n')
-print('files:', len(items))
-PY
-
-          cd ..
-          # Качаем всё содержимое precache (коды, стили, данные, фото, иконки, слайды)
-          while IFS= read -r p; do
-            [ -z "$p" ] && continue
-            enc=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$p")
+          curl -fsSL --retry 5 --retry-all-errors "$SRC/sw.js" -o _site/sw.js
+          python3 .github/scripts/mkfilelist.py _site/sw.js filelist.txt
+          cat fillist.txt | xargs -P 8 -I{} bash -c '
+            set -u
+            p="$1"
+            enc=$(python3 .github/scripts/quote.py "$p")
             mkdir -p "_site/$(dirname "$p")"
-            if ! curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 \
-                 -H 'User-Agent: Mozilla/5.0' "$SRC/$enc" -o "_site/$p"; then
-              echo "WARN: failed $p" >&2
+            if ! curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 -H "User-Agent: Mozilla/5.0" "$SRC/$enc" -o "_site/$p"; then
+              echo "WARN failed $p" >&2
               rm -f "_site/$p"
             fi
-          done < filelist.txt
-
-          # Убираем служебный скрипт spru (только для этой сборки GitHub Pages)
-          if [ -f _site/index.html ]; then
-            grep -v 'spru\.site/badge\.js' _site/index.html > _site/index.tmp || true
-            mv _site/index.tmp _site/index.html
-          fi
-          # id манифеста делаем относительным (для пути /<repo>/)
-          if [ -f _site/manifest.webmanifest ]; then
-            python3 - <<'PY'
-import json
-p = '_site/manifest.webmanifest'
-m = json.load(open(p, encoding='utf-8'))
-m['id'] = './'
-m['start_url'] = './'
-m['scope'] = './'
-json.dump(m, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
-PY
-          fi
-
+          ' _ {}
+          grep -v 'spru\.site/badge\.js' _site/index.html > _site/index.tmp || true
+          mv _site/index.tmp _site/index.html
+          python3 .github/scripts/fixmanifest.py _site/manifest.webmanifest
           touch _site/.nojekyll
+          find _site -type f | wc -l
 
       - name: Publish to gh-pages branch
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git branch -D gh-pages 2>/dev/null || true
           git checkout --orphan gh-pages
           git rm -rf --cached . || true
           rm -rf .github README.md filelist.txt
           cp -a _site/. .
           rm -rf _site
           git add -A
-          git commit -m "Deploy PWA build ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          git commit -m "Deploy PWA build"
           git push --force origin gh-pages
           git checkout main
