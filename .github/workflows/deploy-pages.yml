@@ -25,7 +25,7 @@ jobs:
           mkdir -p _site
           curl -fsSL --retry 5 --retry-all-errors "$SRC/sw.js" -o _site/sw.js
           python3 .github/scripts/mkfilelist.py _site/sw.js filelist.txt
-          cat fillist.txt | xargs -P 8 -I{} bash -c '
+          cat filelist.txt | xargs -P 8 -I{} bash -c '
             set -u
             p="$1"
             enc=$(python3 .github/scripts/quote.py "$p")
